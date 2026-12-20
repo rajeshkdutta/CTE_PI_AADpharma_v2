@@ -28,13 +28,13 @@ from utils import normalize_trial_dataframe
     #render_landing_page("aad_pharma_logo1.jpeg")
     #st.stop()
 
-if st.user.is_logged_in:
-    render_user_account(st.user.email)
-else:
-    st.sidebar.caption("Guest access")
-    if st.sidebar.button("Exit Guest Mode", width="stretch"):
-        st.session_state["guest_mode"] = False
-        st.rerun()
+#if st.user.is_logged_in:
+    #render_user_account(st.user.email)
+#else:
+    #st.sidebar.caption("Guest access")
+    #if st.sidebar.button("Exit Guest Mode", width="stretch"):
+        #st.session_state["guest_mode"] = False
+        #st.rerun()
 def home_page():
     st.title("AADpharma")
     st.write("Welcome to the AADpharma!")
