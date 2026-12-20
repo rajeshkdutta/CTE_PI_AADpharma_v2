@@ -21,11 +21,11 @@ def load_book_cache(csv_path: str) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
 def search_openfda_orange_book(synonyms: list[str], limit: int = 10) -> pd.DataFrame:
     """Query the live openFDA Orange Book REST API using resolved drug synonyms."""
-    terms = []
+    terms: list[str] = []
     for s in synonyms[:6]:
-        # Strip parenthetical tags like "(TN)" or "(JAN/USAN)" from PubChem synonyms
         cleaned = s.split("(")[0].replace("?", "").strip()
         if len(cleaned) >= 3 and cleaned.lower() not in {t.lower() for t in terms}:
             terms.append(cleaned)
@@ -33,46 +33,53 @@ def search_openfda_orange_book(synonyms: list[str], limit: int = 10) -> pd.DataF
     if not terms:
         return pd.DataFrame()
 
-    # Build OR query across active ingredient and proprietary/brand name fields
-    clauses = []
-    for t in terms:
-        safe = t.replace('"', "")
-        clauses.append(f'products.active_ingredient:"{safe}"')
-        clauses.append(f'products.trade_name:"{safe}"')
-    search_expr = " OR ".join(clauses)
-
-    params: dict[str, str | int] = {"search": search_expr, "limit": limit}
     api_key = os.getenv("OPENFDA_API_KEY", "").strip()
-    if api_key:
-        params["api_key"] = api_key
+    headers = {"User-Agent": "AADpharma/1.0"}
 
-    try:
-        resp = requests.get(OPENFDA_ORANGE_BOOK_URL, params=params, timeout=10)
-        if resp.status_code != 200:
-            return pd.DataFrame()
-        results = resp.json().get("results", [])
-    except requests.RequestException:
-        return pd.DataFrame()
-
+    # Try each cleaned synonym directly so one odd alias (e.g. CAS no.) doesn't break the query
     rows: list[dict[str, str]] = []
-    for rec in results:
-        products = rec.get("products", [])
-        if not products:
-            continue
-        prod = products[0]
-        rows.append(
-            {
-                "Source": "FDA Orange Book (Live)",
-                "Appl No.": str(prod.get("appl_no", "")),
-                "Trade Name": str(prod.get("trade_name", "")),
-                "Active Ingredient": str(prod.get("active_ingredient", "")),
-                "Dosage / Route": str(prod.get("df_route", "")),
-                "Applicant": str(prod.get("applicant", "")),
-                "Approval Date": str(prod.get("approval_date", "")),
-                "TE Code": str(prod.get("therapeutic_equivalence_codes", "")),
-            }
-        )
+    seen_appl: set[str] = set()
+
+    for term in terms:
+        safe = term.replace('"', "").replace(" ", "+")
+        for field in ("products.active_ingredient", "products.trade_name", "openfda.generic_name", "openfda.brand_name"):
+            url = f'{OPENFDA_ORANGE_BOOK_URL}?search={field}:"{safe}"&limit={limit}'
+            if api_key:
+                url = f"{url}&api_key={api_key}"
+            try:
+                resp = requests.get(url, headers=headers, timeout=10)
+            except requests.RequestException:
+                continue
+
+            if resp.status_code != 200:
+                continue
+
+            for rec in resp.json().get("results", []):
+                products = rec.get("products", [])
+                if not products:
+                    continue
+                prod = products[0]
+                appl_no = str(prod.get("appl_no", ""))
+                if appl_no in seen_appl:
+                    continue
+                seen_appl.add(appl_no)
+                rows.append(
+                    {
+                        "Source": "FDA Orange Book (Live)",
+                        "Appl No.": appl_no,
+                        "Trade Name": str(prod.get("trade_name", "")),
+                        "Active Ingredient": str(prod.get("active_ingredient", "")),
+                        "Dosage / Route": str(prod.get("df_route", "")),
+                        "Applicant": str(prod.get("applicant", "")),
+                        "Approval Date": str(prod.get("approval_date", "")),
+                        "TE Code": str(prod.get("therapeutic_equivalence_codes", "")),
+                    }
+                )
+            if rows:
+                return pd.DataFrame(rows)
+
     return pd.DataFrame(rows)
+
 
 
 def match_book_records(synonyms: list[str], cache_dir: str = "data/patents") -> pd.DataFrame:
