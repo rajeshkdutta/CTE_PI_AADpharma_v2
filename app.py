@@ -2,10 +2,12 @@ import json
 
 import pandas as pd
 import streamlit as st
-import re
+from drug_utils import get_synonyms_for_interventions, split_clean_interventions
 from newswire_rss import RSS_FEEDS, _split_clean, fetch_rss_items, match_rss_to_trial
+from ui_patent_tab import render_patents_page
+
 st.set_page_config(page_title="Clinical Trial Explorer", layout="wide")
-# ... your landing / auth check here ...
+
 from ui_components import (
     render_landing_page,
     render_sec_intelligence,
@@ -21,45 +23,50 @@ from fetch_data import (
 )
 from filters import apply_filters
 from publication_ui import render_publications
-
 from utils import normalize_trial_dataframe
 
-#if not st.user.is_logged_in and not st.session_state.get("guest_mode", False):
-    #render_landing_page("aad_pharma_logo1.jpeg")
-    #st.stop()
+# if not st.user.is_logged_in and not st.session_state.get("guest_mode", False):
+#     render_landing_page("aad_pharma_logo1.jpeg")
+#     st.stop()
+#
+# if st.user.is_logged_in:
+#     render_user_account(st.user.email)
+# else:
+#     st.sidebar.caption("Guest access")
+#     if st.sidebar.button("Exit Guest Mode", use_container_width=True):
+#         st.session_state["guest_mode"] = False
+#         st.rerun()
 
-#if st.user.is_logged_in:
-    #render_user_account(st.user.email)
-#else:
-    #st.sidebar.caption("Guest access")
-    #if st.sidebar.button("Exit Guest Mode", width="stretch"):
-        #st.session_state["guest_mode"] = False
-        #st.rerun()
+
 def home_page():
     st.title("AADpharma")
     st.write("Welcome to the AADpharma!")
-    st.write("""
-            AAD Pharma brings clinical trial records, published papers, 
-            and company SEC filings together in one place. Whether you 
-            are looking up a specific disease, tracking a drug or intervention, 
-            or comparing different sponsors, you can search across active and completed 
-            studies to find the exact details you need—without 
-            jumping back and forth between multiple websites.
-    """)
-    st.write("""
+    st.write(
+        """
+        AAD Pharma brings clinical trial records, published papers, 
+        and company SEC filings together in one place. Whether you 
+        are looking up a specific disease, tracking a drug or intervention, 
+        or comparing different sponsors, you can search across active and completed 
+        studies to find the exact details you need—without 
+        jumping back and forth between multiple websites.
+        """
+    )
+    st.write(
+        """
         Once your results load, use the sidebar filters to narrow studies by phase, 
         status, sponsor, funder type, or location. Click any trial row to read its 
         full summary, check linked PubMed literature, and view related regulatory 
         filings right alongside the table. When you are ready, you can export 
         your filtered list as a CSV file for your own analysis or reporting.
-    """)
-
+        """
+    )
 
 
 def about_page():
     st.title("About Us")
     st.write("Learn more about our simple app.")
-    st.write("""
+    st.write(
+        """
         AAD Pharma was created to make clinical trial research faster, 
         clearer, and more practical for everyone who depends on it. 
         Public study records, scientific publications, and company 
@@ -68,39 +75,27 @@ def about_page():
         We built this platform to cut through that clutter and bring the 
         full picture of a study—from trial design and sponsors to linked 
         literature and regulatory filings—into one clean workspace.
-    """)
-    st.write("""
+        """
+    )
+    st.write(
+        """
         Our goal is to keep the experience straightforward and useful whether 
         you are comparing drug pipelines, reviewing study outcomes, or simply 
         exploring active trials in a specific disease area. By combining live 
         ClinicalTrials.gov data with flexible filtering and side-by-side context, 
         AAD Pharma helps turn complex medical and regulatory data into clear, 
         actionable insights.
-    """)
+        """
+    )
+
 
 def contact_page():
     st.write("Contact Us @")
     st.write("aadpharma1@gmail.com ")
-    #st.text_input("Your Email")
-    #st.text_area("Your Message")
-    #st.button("Send")
 
-# Create pages using Material icons for navigation
-pages = [
-    st.Page(home_page, title="Home", icon=":material/home:", default=True),
-    st.Page(about_page, title="About", icon=":material/info:"),
-    st.Page(contact_page, title="Contact", icon=":material/mail:"),
-]
-
-# Set up top navigation
-current_page = st.navigation(pages, position="top")
-
-# Run the selected page
-current_page.run()
 
 def render_api_controls() -> dict | None:
     """Renders core API search inputs in a sidebar form."""
-
     st.sidebar.subheader("Search ClinicalTrials.gov")
     st.sidebar.caption("")
 
@@ -124,7 +119,7 @@ def render_api_controls() -> dict | None:
 
         submitted = st.form_submit_button(
             "🔎 Search",
-            width="stretch",
+            use_container_width=True,
         )
 
     progress_area = st.sidebar.empty()
@@ -138,20 +133,13 @@ def render_api_controls() -> dict | None:
         "lead": lead,
         "term": term,
     }
-
-    query = {
-        k: v.strip()
-        for k, v in query.items()
-        if v and v.strip()
-    }
-
+    query = {k: v.strip() for k, v in query.items() if v and v.strip()}
     params = build_params(query=query)
 
     return {
         "params": params,
         "progress": progress_area,
     }
-
 
 
 def render_newswire_panel(selected_trial: dict | None):
@@ -161,23 +149,38 @@ def render_newswire_panel(selected_trial: dict | None):
     default_query = ""
     if selected_trial:
         interventions = _split_clean(selected_trial.get("Interventions", ""))
-        default_query = interventions[0] if interventions else str(selected_trial.get("Sponsor") or "")
+        default_query = (
+            interventions[0]
+            if interventions
+            else str(selected_trial.get("Sponsor") or "")
+        )
 
     query_key = f"market_pulse_query_{nct_key}"
     if query_key not in st.session_state:
         st.session_state[query_key] = ""
 
-    col_input, col_clear = st.columns([4, 1])
+    col_input, _ = st.columns([4, 1])
     with col_input:
         custom_query = st.text_input(
             "Filter wire by drug, sponsor, or keyword",
             value=st.session_state[query_key],
-            placeholder=f"Auto: {default_query}" if default_query else "e.g., pembrolizumab, Genentech",
+            placeholder=(
+                f"Auto: {default_query}"
+                if default_query
+                else "e.g., pembrolizumab, Genentech"
+            ),
             key=query_key,
         )
-    
 
     items = fetch_rss_items(tuple(RSS_FEEDS.items()))
+
+    trial_syns = st.session_state.get("selected_trial_synonyms", {})
+    syn_terms = [
+        s.lower()
+        for lst in trial_syns.values()
+        for s in lst
+        if len(s) >= 3
+    ]
 
     query = custom_query.strip().lower()
     if query:
@@ -194,11 +197,25 @@ def render_newswire_panel(selected_trial: dict | None):
         display_items = matches[:6] if matches else items[:6]
     else:
         matches = match_rss_to_trial(items, selected_trial)
+        if not matches and syn_terms:
+            matches = [
+                item
+                for item in items
+                if any(
+                    term in f"{item.get('title', '')} {item.get('summary', '')}".lower()
+                    for term in syn_terms[:12]
+                )
+            ]
         if matches:
-            status_msg = f"Showing {min(len(matches), 6)} recent match(es) for this trial."
+            status_msg = (
+                f"Showing {min(len(matches), 6)} recent match(es) for this trial."
+            )
             display_items = matches[:6]
         else:
-            status_msg = "No recent newswire mentions for this trial. Showing latest biotech headlines:"
+            status_msg = (
+                "No recent newswire mentions for this trial. "
+                "Showing latest biotech headlines:"
+            )
             display_items = items[:6]
 
     st.caption(status_msg)
@@ -206,13 +223,20 @@ def render_newswire_panel(selected_trial: dict | None):
     for item in display_items:
         with st.container(border=True):
             st.caption(f"{item['source']} · {item['published'] or 'Recent'}")
-            title_md = f"**[{item['title']}]({item['link']})**" if item["link"] else f"**{item['title']}**"
+            title_md = (
+                f"**[{item['title']}]({item['link']})**"
+                if item["link"]
+                else f"**{item['title']}**"
+            )
             st.markdown(title_md)
             if item["summary"]:
-                st.write(item["summary"][:220] + ("..." if len(item["summary"]) > 220 else ""))
+                st.write(
+                    item["summary"][:220]
+                    + ("..." if len(item["summary"]) > 220 else "")
+                )
+
 
 def main():
-
     st.title("Clinical Trial Explorer")
 
     st.session_state.setdefault("trials_df", pd.DataFrame())
@@ -245,11 +269,13 @@ def main():
                 st.session_state.data_label = f"API: {summary}"
                 st.session_state.search_key = json.dumps(params, sort_keys=True)
                 st.session_state.pop("selected_trial", None)
+                st.session_state.pop("selected_trial_synonyms", None)
             else:
                 st.session_state.trials_df = pd.DataFrame()
                 st.session_state.data_label = ""
                 st.session_state.search_key = ""
                 st.session_state.pop("selected_trial", None)
+                st.session_state.pop("selected_trial_synonyms", None)
 
     df = st.session_state.trials_df
 
@@ -277,7 +303,8 @@ def main():
     col2.metric(
         "Unique Sponsors",
         f"{filtered_df['Sponsor'].nunique():,}"
-        if "Sponsor" in filtered_df.columns else "0",
+        if "Sponsor" in filtered_df.columns
+        else "0",
     )
 
     phase2_plus = (
@@ -286,11 +313,12 @@ def main():
             .str.contains("PHASE2|PHASE3|PHASE4", case=False, na=False)
             .sum()
         )
-        if "Phases" in filtered_df.columns else 0
+        if "Phases" in filtered_df.columns
+        else 0
     )
     col3.metric("Phase 2+ Trials", f"{phase2_plus:,}")
 
-    # Main trial workspace and contextual SEC panel.
+    # Main trial workspace and contextual panels
     trial_col, sec_col, pulse_col = st.columns([3, 1, 1], gap="large")
 
     selected_trial = st.session_state.get("selected_trial")
@@ -307,7 +335,7 @@ def main():
                 st.info("No trials match the selected filters.")
             else:
                 st.caption(
-                    "Select a study for details, publications, and related SEC filings."
+                    "Select a study for details, publications, patents, and related SEC filings."
                 )
 
                 display_df = filtered_df.copy()
@@ -333,7 +361,7 @@ def main():
 
                 selection = st.dataframe(
                     display_df,
-                    width="stretch",
+                    use_container_width=True,
                     hide_index=True,
                     on_select="rerun",
                     selection_mode="single-row",
@@ -346,6 +374,23 @@ def main():
                     selected_trial = display_df.iloc[row_idx].to_dict()
                     st.session_state["selected_trial"] = selected_trial
 
+                    cleaned_interventions = split_clean_interventions(
+                        selected_trial.get("Interventions", "")
+                    )
+                    trial_syns = get_synonyms_for_interventions(cleaned_interventions)
+                    st.session_state["selected_trial_synonyms"] = trial_syns
+                    st.session_state["selected_intervention"] = (
+                        cleaned_interventions[0] if cleaned_interventions else ""
+                    )
+                    st.session_state["selected_sponsor"] = str(
+                        selected_trial.get("Sponsor", "") or ""
+                    )
+                    st.session_state["resolved_drug_synonyms"] = list(
+                        dict.fromkeys(
+                            s for lst in trial_syns.values() for s in lst
+                        )
+                    )
+
                     with st.container(border=True):
                         st.markdown(
                             f"### {selected_trial.get('NCT Number', '')} — "
@@ -357,7 +402,8 @@ def main():
                         ]
                         default_idx = (
                             available_cols.index("Brief Summary")
-                            if "Brief Summary" in available_cols else 0
+                            if "Brief Summary" in available_cols
+                            else 0
                         )
                         chosen_col = st.selectbox(
                             "Select column to read full cell text",
@@ -366,9 +412,7 @@ def main():
                             key=f"cell_reader_col_{selected_trial.get('NCT Number', row_idx)}",
                         )
                         cell_val = selected_trial.get(chosen_col, "")
-                        st.write(
-                            "" if pd.isna(cell_val) else str(cell_val)
-                        )
+                        st.write("" if pd.isna(cell_val) else str(cell_val))
 
                         st.divider()
                         nct_number = selected_trial.get("NCT Number", "")
@@ -377,7 +421,9 @@ def main():
 
         with tab_rankings:
             st.subheader("Molecule Rankings")
-            st.caption("Molecule ranking view is available through the existing ranking workflow.")
+            st.caption(
+                "Molecule ranking view is available through the existing ranking workflow."
+            )
 
         trials_csv = filtered_df.to_csv(index=False).encode("utf-8")
         st.download_button(
@@ -394,5 +440,16 @@ def main():
         render_newswire_panel(selected_trial)
 
 
-if __name__ == "__main__":
+def explorer_page():
     main()
+
+
+pages = [
+    st.Page(explorer_page, title="Home", icon=":material/home:", default=True),
+    st.Page(render_patents_page, title="Patents", icon=":material/gavel:"),
+    st.Page(about_page, title="About", icon=":material/info:"),
+    st.Page(contact_page, title="Contact", icon=":material/mail:"),
+]
+
+current_page = st.navigation(pages, position="top")
+current_page.run()
