@@ -424,94 +424,108 @@ def render_sidebar_filters(df: pd.DataFrame, search_key: str = "") -> dict:
 
 
 def render_sec_intelligence(selected_trial=None):
-    """Render user-triggered SEC EDGAR search in the contextual right panel."""
+    """Render user-triggered SEC EDGAR search and Patents tab in the right panel."""
     import os
     from sec_data import fetch_8k_exhibit_99_1
+    from ui_patent_tab import render_patent_panel
 
     st.subheader("Pharma Intelligence")
-    st.caption("Search SEC filings")
 
     trial = selected_trial or {}
     nct = str(trial.get("NCT Number", "") or "")
     sponsor = str(trial.get("Sponsor", "") or "")
     interventions = str(trial.get("Interventions", "") or "")
 
-    # Suggest sponsor name first, with intervention as fallback.
-    suggested = ""
+    sec_tab, patent_tab = st.tabs(["SEC 8-K", "Patents & Synonyms"])
 
-    if sponsor and sponsor.lower() not in {"nan", "none"}:
-        suggested = sponsor.strip()
-    elif interventions and interventions.lower() not in {"nan", "none"}:
-        suggested = interventions.split("|")[0].strip()
-        if ":" in suggested:
-            suggested = suggested.split(":", 1)[-1].strip()
+    with sec_tab:
+        st.caption("Search SEC filings")
 
-    form_key = f"sec_search_form_{nct or 'general'}"
-    input_key = f"sec_search_term_{nct or 'general'}"
-    if input_key not in st.session_state:
-        st.session_state[input_key] = suggested
+        # Suggest sponsor name first, with intervention as fallback.
+        suggested = ""
 
-    if nct:
-        st.caption(f"Selected trial: {nct}")
+        if sponsor and sponsor.lower() not in {"nan", "none"}:
+            suggested = sponsor.strip()
+        elif interventions and interventions.lower() not in {"nan", "none"}:
+            suggested = interventions.split("|")[0].strip()
+            if ":" in suggested:
+                suggested = suggested.split(":", 1)[-1].strip()
 
-    with st.form(form_key):
-        search_term = st.text_input(
-            "Search term",
-            key=input_key,
-            placeholder="Enter a drug, company, or NCT number",
-            help="This search is submitted to SEC EDGAR only when you click the button.",
+        form_key = f"sec_search_form_{nct or 'general'}"
+        input_key = f"sec_search_term_{nct or 'general'}"
+        if input_key not in st.session_state:
+            st.session_state[input_key] = suggested
+
+        if nct:
+            st.caption(f"Selected trial: {nct}")
+
+        with st.form(form_key):
+            search_term = st.text_input(
+                "Search term",
+                key=input_key,
+                placeholder="Enter a drug, company, or NCT number",
+                help="This search is submitted to SEC EDGAR only when you click the button.",
+            )
+            submitted = st.form_submit_button(
+                "Search SEC Filings",
+                use_container_width=True,
+            )
+
+        if submitted:
+            if not search_term.strip():
+                st.warning("Enter a company, drug, or NCT number.")
+            else:
+                user_agent = os.environ.get(
+                    "AADPHARMA_SEC_USER_AGENT",
+                    "AADpharma/1.0 contact:rajeshkumardutta@gmail.com",
+                )
+                with st.spinner("Searching SEC EDGAR..."):
+                    try:
+                        results = fetch_8k_exhibit_99_1(
+                            search_term=search_term.strip(),
+                            user_agent=user_agent,
+                            max_results=5,
+                        )
+                        st.session_state["sec_search_results"] = results
+                        st.session_state["sec_search_label"] = search_term.strip()
+                        st.session_state.pop("sec_search_error", None)
+                    except Exception as exc:
+                        st.session_state["sec_search_results"] = []
+                        st.session_state["sec_search_error"] = str(exc)
+
+        error = st.session_state.get("sec_search_error")
+        if error:
+            st.error(f"SEC search failed: {error}")
+
+        results = st.session_state.get("sec_search_results", [])
+        previous_term = st.session_state.get("sec_search_label")
+        if previous_term and not error:
+            st.caption(f"Results for: **{previous_term}**")
+
+        if previous_term and not results and not error:
+            st.info("No matching Exhibit 99 HTML documents were found.")
+
+        for index, item in enumerate(results):
+            with st.container(border=True):
+                st.markdown(
+                    f"**{item.get('entity_name', 'Unknown company')}**"
+                )
+                st.caption(
+                    f"{item.get('file_date', 'Date unavailable')} · "
+                    f"{item.get('form', 'SEC filing')}"
+                )
+                preview = (item.get("text") or "").strip()
+                if preview:
+                    st.write(preview[:650] + ("…" if len(preview) > 650 else ""))
+                st.markdown(f"[Open original SEC filing]({item.get('url', '')})")
+
+        st.caption("Source: SEC public filings. AADpharma is not affiliated with the SEC.")
+
+    with patent_tab:
+        render_patent_panel(
+            drug_query=None,  # auto-reads st.session_state["selected_trial_synonyms"]
+            sponsor=sponsor if sponsor.lower() not in {"nan", "none"} else "",
+            compact=True,
         )
-        submitted = st.form_submit_button(
-            "Search SEC Filings",
-            use_container_width=True,
-        )
-
-    if submitted:
-        if not search_term.strip():
-            st.warning("Enter a company, drug, or NCT number.")
-        else:
-            user_agent = os.environ.get(
-                "AADPHARMA_SEC_USER_AGENT",
-                "AADpharma/1.0 contact:rajeshkumardutta@gmail.com",
-            )
-            with st.spinner("Searching SEC EDGAR..."):
-                try:
-                    results = fetch_8k_exhibit_99_1(
-                        search_term=search_term.strip(),
-                        user_agent=user_agent,
-                        max_results=5,
-                    )
-                    st.session_state["sec_search_results"] = results
-                    st.session_state["sec_search_label"] = search_term.strip()
-                    st.session_state.pop("sec_search_error", None)
-                except Exception as exc:
-                    st.session_state["sec_search_results"] = []
-                    st.session_state["sec_search_error"] = str(exc)
-
-    error = st.session_state.get("sec_search_error")
-    if error:
-        st.error(f"SEC search failed: {error}")
-
-    results = st.session_state.get("sec_search_results", [])
-    previous_term = st.session_state.get("sec_search_label")
-    if previous_term and not error:
-        st.caption(f"Results for: **{previous_term}**")
-
-    if previous_term and not results and not error:
-        st.info("No matching Exhibit 99 HTML documents were found.")
-
-    for index, item in enumerate(results):
-        with st.container(border=True):
-            st.markdown(
-                f"**{item.get('entity_name', 'Unknown company')}**"
-            )
-            st.caption(
-                f"{item.get('file_date', 'Date unavailable')} · "
-                f"{item.get('form', 'SEC filing')}"
-            )
-            preview = (item.get("text") or "").strip()
-            if preview:
-                st.write(preview[:650] + ("…" if len(preview) > 650 else ""))
-            st.markdown(f"[Open original SEC filing]({item.get('url', '')})")
 
     st.caption("Source: SEC public filings. AADpharma is not affiliated with the SEC.")
