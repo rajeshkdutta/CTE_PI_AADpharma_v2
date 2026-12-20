@@ -2,6 +2,9 @@ from collections import Counter
 import pandas as pd
 import streamlit as st
 
+from filters import apply_filters
+
+
 def render_landing_page(logo_path: str = "aad_pharma_logo1.jpeg"):
     st.markdown(
         """
@@ -127,8 +130,6 @@ def render_landing_page(logo_path: str = "aad_pharma_logo1.jpeg"):
             st.rerun()
 
 
-from filters import apply_filters
-
 # Multi-value columns: (label, state key, apply param, column, delimiter)
 MULTI_FILTERS = [
     ("Phase(s)", "filter_phases", "phases", "Phases", "|"),
@@ -172,15 +173,16 @@ STATE_TO_PARAM = {key: param for _, key, param, _, _ in MULTI_FILTERS} | {
     key: param for _, key, param, _ in SINGLE_FILTERS
 }
 
-def render_user_account(user_email):
-    import streamlit as st
 
+def render_user_account(user_email):
     st.sidebar.divider()
     st.sidebar.caption("AADPharma Account")
     st.sidebar.write(user_email)
 
     if st.sidebar.button("Sign out", key="aadpharma_logout"):
         st.logout()
+
+
 def _date_key(col):
     return f"filter_date::{col}"
 
@@ -374,13 +376,10 @@ def render_sidebar_filters(df: pd.DataFrame, search_key: str = "") -> dict:
             st.session_state[key] = default_val
         st.rerun()
 
-    
     _render_single(df, SINGLE_FILTERS[1][0], SINGLE_FILTERS[1][1], SINGLE_FILTERS[1][3])
     _render_single(df, SINGLE_FILTERS[0][0], SINGLE_FILTERS[0][1], SINGLE_FILTERS[0][3])
-    
     _render_multi(df, MULTI_FILTERS[3][0], MULTI_FILTERS[3][1], MULTI_FILTERS[3][3], MULTI_FILTERS[3][4])
 
-    
     for label, key, _, col, delim in MULTI_FILTERS[:3]:
         _render_multi(df, label, key, col, delim)
     if "Interventions" in df.columns:
@@ -391,13 +390,11 @@ def render_sidebar_filters(df: pd.DataFrame, search_key: str = "") -> dict:
     _render_single(df, SINGLE_FILTERS[2][0], SINGLE_FILTERS[2][1], SINGLE_FILTERS[2][3])
     _render_multi(df, MULTI_FILTERS[4][0], MULTI_FILTERS[4][1], MULTI_FILTERS[4][3], MULTI_FILTERS[4][4])
 
-    
     _render_single(df, SINGLE_FILTERS[3][0], SINGLE_FILTERS[3][1], SINGLE_FILTERS[3][3])
     _render_single(df, SINGLE_FILTERS[4][0], SINGLE_FILTERS[4][1], SINGLE_FILTERS[4][3])
     _render_single(df, SINGLE_FILTERS[5][0], SINGLE_FILTERS[5][1], SINGLE_FILTERS[5][3])
     _render_multi(df, MULTI_FILTERS[5][0], MULTI_FILTERS[5][1], MULTI_FILTERS[5][3], MULTI_FILTERS[5][4])
 
-   
     country_counts = (
         _count_countries(_subset(df, exclude=COUNTRY_KEY)["Locations"])
         if "Locations" in df.columns
@@ -410,15 +407,12 @@ def render_sidebar_filters(df: pd.DataFrame, search_key: str = "") -> dict:
         key=CITY_KEY,
     )
 
-    # Dates
     with st.sidebar.expander("Dates"):
         for label, col in DATE_COLUMNS:
             if bounds[col] is None:
                 continue
             min_d, max_d = bounds[col]
             st.date_input(label, min_value=min_d, max_value=max_d, key=_date_key(col))
-
-    
 
     return _selections()
 
@@ -507,9 +501,7 @@ def render_sec_intelligence(selected_trial=None):
 
         for index, item in enumerate(results):
             with st.container(border=True):
-                st.markdown(
-                    f"**{item.get('entity_name', 'Unknown company')}**"
-                )
+                st.markdown(f"**{item.get('entity_name', 'Unknown company')}**")
                 st.caption(
                     f"{item.get('file_date', 'Date unavailable')} · "
                     f"{item.get('form', 'SEC filing')}"
@@ -527,5 +519,3 @@ def render_sec_intelligence(selected_trial=None):
             sponsor=sponsor if sponsor.lower() not in {"nan", "none"} else "",
             compact=True,
         )
-
-    st.caption("Source: SEC public filings. AADpharma is not affiliated with the SEC.")
