@@ -27,26 +27,36 @@ def clean_term(term: str) -> str:
     return " ".join(str(term).strip().split())
 
 
-def split_clean_interventions(raw_interventions: object) -> list[str]:
-    """Normalize trial interventions into deduplicated drug/biologic candidates."""
-    if isinstance(raw_interventions, list):
-        items = raw_interventions
-    else:
-        items = re.split(r"[|;,]\s*", str(raw_interventions or ""))
+def split_clean_interventions(
+    raw_interventions: object,
+    extra_skip: set[str] | None = None,
+) -> list[str]:
+    """Normalize trial interventions into deduplicated drug/biologic names.
 
-    cleaned: list[str] = []
-    for item in items:
-        s = clean_term(item)
-        if not s:
+    Splits on | ; , : ( ) so "pembrolizumab (Keytruda)" yields both names.
+    """
+    skip = {s.upper() for s in SKIP_INTERVENTIONS}
+    if extra_skip:
+        skip.update(s.upper() for s in extra_skip)
+
+    if isinstance(raw_interventions, list):
+        raw_str = "|".join(str(x) for x in raw_interventions)
+    else:
+        raw_str = str(raw_interventions or "")
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[|;,:()]", raw_str):
+        part = part.strip(" .,:-")
+        if not part:
             continue
-        if ":" in s:
-            kind, name = s.split(":", 1)
-            if kind.strip().upper() not in {"DRUG", "BIOLOGICAL", "BIOLOGIC"}:
-                continue
-            s = clean_term(name)
-        if s.lower() not in SKIP_INTERVENTIONS and len(s) >= 3:
-            cleaned.append(s)
-    return list(dict.fromkeys(cleaned))
+        upper = part.upper()
+        if upper in {"DRUG", "BIOLOGICAL", "BIOLOGIC"} or upper in skip:
+            continue
+        if len(part) >= 3 and upper not in seen:
+            seen.add(upper)
+            out.append(part)
+    return out
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
