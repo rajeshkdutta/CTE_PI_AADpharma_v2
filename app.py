@@ -24,9 +24,9 @@ from publication_ui import render_publications
 
 from utils import normalize_trial_dataframe
 
-if not st.user.is_logged_in and not st.session_state.get("guest_mode", False):
-    render_landing_page("aad_pharma_logo1.jpeg")
-    st.stop()
+#if not st.user.is_logged_in and not st.session_state.get("guest_mode", False):
+    #render_landing_page("aad_pharma_logo1.jpeg")
+    #st.stop()
 
 if st.user.is_logged_in:
     render_user_account(st.user.email)
