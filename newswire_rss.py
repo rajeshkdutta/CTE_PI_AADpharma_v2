@@ -4,6 +4,7 @@ import re
 import feedparser
 import requests
 import streamlit as st
+from drug_utils import split_clean_interventions
 
 RSS_FEEDS = {
     "Business Wire Pharma": "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGFNWWg==",
@@ -62,13 +63,8 @@ def _clean_html(text: str) -> str:
 
 
 def _split_clean(raw: str) -> list[str]:
-    out = []
-    # Also split on parentheses so "pembrolizumab (Keytruda)" yields both names
-    for part in re.split(r"[|;,:()]", str(raw or "")):
-        part = part.strip(" .,:-")
-        if part and part.upper() not in _GENERIC_INTERVENTIONS:
-            out.append(part)
-    return out
+    """Parse trial interventions (including parenthetical brand/generic names)."""
+    return split_clean_interventions(raw, extra_skip=_GENERIC_INTERVENTIONS)
 
 
 
