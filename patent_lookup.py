@@ -6,6 +6,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+OPENFDA_ORANGE_BOOK_URL = "https://api.fda.gov/drug/orangebook.json"
+
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def load_book_cache(csv_path: str) -> pd.DataFrame:
@@ -18,24 +20,83 @@ def load_book_cache(csv_path: str) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str).fillna("")
 
 
-def match_book_records(synonyms: list[str], cache_dir: str = "data/patents") -> pd.DataFrame:
-    """Match resolved synonyms against local FDA Orange Book / Purple Book extracts."""
-    frames: list[pd.DataFrame] = []
-    terms = [s.lower() for s in synonyms if len(s.strip()) >= 3]
+@st.cache_data(ttl=3600, show_spinner=False)
+def search_openfda_orange_book(synonyms: list[str], limit: int = 10) -> pd.DataFrame:
+    """Query the live openFDA Orange Book REST API using resolved drug synonyms."""
+    terms = []
+    for s in synonyms[:6]:
+        # Strip parenthetical tags like "(TN)" or "(JAN/USAN)" from PubChem synonyms
+        cleaned = s.split("(")[0].replace("?", "").strip()
+        if len(cleaned) >= 3 and cleaned.lower() not in {t.lower() for t in terms}:
+            terms.append(cleaned)
+
     if not terms:
         return pd.DataFrame()
 
+    # Build OR query across active ingredient and proprietary/brand name fields
+    clauses = []
+    for t in terms:
+        safe = t.replace('"', "")
+        clauses.append(f'products.active_ingredient:"{safe}"')
+        clauses.append(f'products.trade_name:"{safe}"')
+    search_expr = " OR ".join(clauses)
+
+    params: dict[str, str | int] = {"search": search_expr, "limit": limit}
+    api_key = os.getenv("OPENFDA_API_KEY", "").strip()
+    if api_key:
+        params["api_key"] = api_key
+
+    try:
+        resp = requests.get(OPENFDA_ORANGE_BOOK_URL, params=params, timeout=10)
+        if resp.status_code != 200:
+            return pd.DataFrame()
+        results = resp.json().get("results", [])
+    except requests.RequestException:
+        return pd.DataFrame()
+
+    rows: list[dict[str, str]] = []
+    for rec in results:
+        products = rec.get("products", [])
+        if not products:
+            continue
+        prod = products[0]
+        rows.append(
+            {
+                "Source": "FDA Orange Book (Live)",
+                "Appl No.": str(prod.get("appl_no", "")),
+                "Trade Name": str(prod.get("trade_name", "")),
+                "Active Ingredient": str(prod.get("active_ingredient", "")),
+                "Dosage / Route": str(prod.get("df_route", "")),
+                "Applicant": str(prod.get("applicant", "")),
+                "Approval Date": str(prod.get("approval_date", "")),
+                "TE Code": str(prod.get("therapeutic_equivalence_codes", "")),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def match_book_records(synonyms: list[str], cache_dir: str = "data/patents") -> pd.DataFrame:
+    """Query live openFDA Orange Book API, plus local Purple/Orange Book CSV caches if present."""
+    frames: list[pd.DataFrame] = []
+
+    # 1. Live openFDA Orange Book API (small molecules & peptides like Tirzepatide)
+    live_ob = search_openfda_orange_book(synonyms)
+    if not live_ob.empty:
+        frames.append(live_ob)
+
+    # 2. Local Purple Book / Orange Book CSV fallback (for biologics / BLAs)
+    terms = [s.split("(")[0].replace("?", "").strip().lower() for s in synonyms if len(s.strip()) >= 3]
     for fname, source in [
-        ("orange_book_products.csv", "FDA Orange Book"),
-        ("purple_book_biologics.csv", "FDA Purple Book"),
-        ("purple_book.csv", "FDA Purple Book"),
+        ("purple_book_biologics.csv", "FDA Purple Book (Local)"),
+        ("purple_book.csv", "FDA Purple Book (Local)"),
+        ("orange_book_products.csv", "FDA Orange Book (Local)"),
     ]:
         df = load_book_cache(os.path.join(cache_dir, fname))
         if df.empty:
             continue
         text_cols = [
             c for c in df.columns
-            if any(k in c.lower() for k in ("ingredient", "name", "proper", "appl"))
+            if any(k in c.lower() for k in ("ingredient", "name", "proper", "appl", "bla"))
         ]
         if not text_cols:
             continue
@@ -58,7 +119,7 @@ def search_uspto_odp(synonyms: list[str], sponsor: str = "", rows: int = 15) -> 
     if not api_key or not synonyms:
         return pd.DataFrame()
 
-    quoted = " OR ".join(f'"{t}"' for t in synonyms[:5])
+    quoted = " OR ".join(f'"{t.split("(")[0].strip()}"' for t in synonyms[:5])
     q = f"({quoted})"
     if sponsor.strip():
         q = f'{q} AND "{sponsor.strip()}"'
@@ -67,7 +128,7 @@ def search_uspto_odp(synonyms: list[str], sponsor: str = "", rows: int = 15) -> 
         resp = requests.get(
             "https://api.uspto.gov/api/v1/patent/applications/search",
             headers={"X-API-KEY": api_key},
-            params={"q": q, "rows": rows},
+            params={"q": q, "offset": 0, "limit": rows},
             timeout=10,
         )
         if resp.status_code != 200:
